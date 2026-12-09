@@ -50,6 +50,8 @@ final class DownloadManager: ObservableObject {
         let playlistID: UUID
         let oldIDs: [String]
         var remaining: Int
+        /// Tracks the matcher couldn't place this time.
+        var unmatched: [DownloadJob] = []
     }
     private var resyncs: [UUID: Resync] = [:]
 
@@ -164,6 +166,7 @@ final class DownloadManager: ObservableObject {
             set(job.id, .done)
         } catch {
             set(job.id, .failed(error.localizedDescription))
+            if let rid = job.resyncID { resyncs[rid]?.unmatched.append(job) }
         }
         if let rid = job.resyncID, var r = resyncs[rid] {
             r.remaining -= 1
@@ -242,28 +245,42 @@ final class DownloadManager: ObservableObject {
         library.insert(songID: videoID, into: pid, order: order) { r[$0] }
     }
 
-    /// After a re-match: drop songs that left the playlist and were wrong downloads
-    /// (their YouTube upload isn't the song they're named after) or are superseded by
-    /// the newly matched version of the same song. Songs used by other playlists stay.
+    /// After a re-match, for each song that left the playlist:
+    /// - a track that couldn't be matched this time gets its old download back, if that
+    ///   upload really is the song (so a failed lookup never loses a good song);
+    /// - songs superseded by the newly matched version, or wrong downloads (the YouTube
+    ///   upload isn't the song they're named after), are deleted unless another playlist uses them.
     private func finishResync(_ r: Resync) async {
         let library = LibraryStore.shared
         guard let playlist = library.playlist(r.playlistID) else { return }
         let kept = Set(playlist.songIDs)
         let elsewhere = Set(library.playlists.filter { $0.id != r.playlistID }.flatMap(\.songIDs))
-        let newTitles = library.songs(in: playlist).map(\.title)
-        for id in r.oldIDs where !kept.contains(id) && !elsewhere.contains(id) {
+        let newSongs = library.songs(in: playlist)
+        var unmatched = r.unmatched
+        for id in r.oldIDs where !kept.contains(id) {
             guard let song = library.song(id) else { continue }
-            if newTitles.contains(where: { Self.sameSong($0, song.title) }) {
-                library.delete(song)
+            if newSongs.contains(where: { Self.sameTrack($0, song) }) {
+                if !elsewhere.contains(id) { library.delete(song) }
                 continue
             }
             let upload = await YouTubeSearch.info(for: id)
-            guard !upload.channel.isEmpty else { continue } // couldn't check: keep it
+            let checked = !upload.channel.isEmpty
             let label = SongMatcher.tokens(SongMatcher.splitFeat(song.title).0)
-            if SongMatcher.coverage(label, in: SongMatcher.tokens(upload.title)) < 0.8 {
-                library.delete(song)
+            let genuine = !checked || SongMatcher.coverage(label, in: SongMatcher.tokens(upload.title)) >= 0.8
+            if genuine, let i = unmatched.firstIndex(where: { Self.sameSong($0.title, song.title) }) {
+                let job = unmatched.remove(at: i)
+                place(id, for: job)
+                dismiss(job)
+                continue
             }
+            if checked, !genuine, !elsewhere.contains(id) { library.delete(song) }
         }
+    }
+
+    /// Same song title by the same main artist.
+    static func sameTrack(_ a: Song, _ b: Song) -> Bool {
+        let main = a.artist.components(separatedBy: ",").first ?? a.artist
+        return sameSong(a.title, b.title) && SongMatcher.artistPresent(main, in: SongMatcher.tokens(b.artist))
     }
 
     static func sameSong(_ a: String, _ b: String) -> Bool {
@@ -277,10 +294,12 @@ final class DownloadManager: ObservableObject {
     static func pickAudio(_ streams: [YouTubeKit.Stream]) -> YouTubeKit.Stream? {
         let audio = streams.filterAudioOnly()
         let m4a = audio.filter { $0.fileExtension == .m4a }
-        func itag(_ s: YouTubeKit.Stream) -> Int {
-            Int(URLComponents(url: s.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "itag" }?.value ?? "") ?? 0
+        func query(_ s: YouTubeKit.Stream, _ name: String) -> String {
+            URLComponents(url: s.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value ?? ""
         }
-        func isDRC(_ s: YouTubeKit.Stream) -> Bool { s.url.absoluteString.contains("drc") }
+        func itag(_ s: YouTubeKit.Stream) -> Int { Int(query(s, "itag")) ?? 0 }
+        // The "stable volume" copy is tagged xtags=drc=1 (or drc=1).
+        func isDRC(_ s: YouTubeKit.Stream) -> Bool { query(s, "xtags").contains("drc") || query(s, "drc") == "1" }
         for wanted in [141, 140] {
             if let s = m4a.first(where: { itag($0) == wanted && !isDRC($0) }) ?? m4a.first(where: { itag($0) == wanted }) {
                 return s

@@ -71,6 +71,8 @@ final class LibraryStore: ObservableObject {
     /// Songs saved by older versions are fragmented MP4s that iOS reports at about
     /// twice their length. Rewrite them once, in the background, and fix the stored length.
     func repairDownloads() async {
+        let key = "repairedFragmentedDownloads"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
         for song in songs {
             let url = Paths.audio(for: song)
             let tags = M4ARemuxer.Tags(title: song.title, artist: song.artist)
@@ -89,6 +91,8 @@ final class LibraryStore: ObservableObject {
             }.value
             if let seconds { setDuration(song.id, seconds) }
         }
+        // New downloads are rewritten as they arrive, so one pass is enough.
+        UserDefaults.standard.set(true, forKey: key)
     }
 
     func delete(_ song: Song) {
