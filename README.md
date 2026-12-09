@@ -3,6 +3,7 @@
 An offline music player for iPhone that you sideload with [SideStore](https://sidestore.io).
 
 - **Search YouTube** or **paste a YouTube link** and save the song to your phone.
+- **Add your own audio files** (MP3, M4A, WAV, AIFF, FLAC…) from the Files app, iCloud Drive or AirDrop: tap **+** in Library, or **⋯ → Import Files** in a playlist. Title, artist and cover art come from the file's tags (or an "Artist - Title" file name).
 - **Paste a Spotify playlist or album link.** Offbeat reads the tracklist, finds each song on YouTube one at a time, downloads it, and puts it in a matching playlist.
 - **Background playback.** Music keeps playing when you lock the phone or switch apps.
 - **Lock screen and Control Center controls**: play/pause, next/previous, scrubbing, artwork. AirPods and CarPlay buttons work too.
@@ -30,6 +31,8 @@ An offline music player for iPhone that you sideload with [SideStore](https://si
 ## Linux
 
 A desktop version lives in [`linux/`](linux): Rust + egui, saves real **MP3s** to `~/Music/Offbeat`, has the same YouTube search, Spotify import, matcher, playlists, shuffle/repeat, and media keys / MPRIS controls.
+
+Add your own files with **Add audio files** in the sidebar (or **••• → Add audio files…** in a playlist), or just drag files or whole folders onto the window. MP3, M4A, FLAC, OGG and WAV are copied as they are; anything else (Opus, WMA, AIFF…) is converted to MP3. The file picker uses `zenity` or `kdialog`.
 
 Needs `yt-dlp` and `ffmpeg`. Then run:
 

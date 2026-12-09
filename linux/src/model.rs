@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Song {
-    /// YouTube video ID.
+    /// YouTube video ID, or `local-…` for a file the user imported.
     pub id: String,
     pub title: String,
     pub artist: String,
@@ -201,14 +201,14 @@ pub mod paths {
         }
     }
 
-    pub fn safe_file_name(artist: &str, title: &str, id: &str) -> String {
+    pub fn safe_file_name(artist: &str, title: &str, id: &str, ext: &str) -> String {
         let raw = format!("{artist} - {title} [{id}]");
         let cleaned: String = raw
             .chars()
             .map(|c| if "/\\:?%*|\"<>\n\r\t".contains(c) { ' ' } else { c })
             .collect();
         let cut: String = cleaned.chars().take(180).collect();
-        format!("{cut}.mp3")
+        format!("{cut}.{ext}")
     }
 }
 

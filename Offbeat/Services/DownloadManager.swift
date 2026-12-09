@@ -259,6 +259,11 @@ final class DownloadManager: ObservableObject {
         var unmatched = r.unmatched
         for id in r.oldIDs where !kept.contains(id) {
             guard let song = library.song(id) else { continue }
+            // The user's own files aren't on Spotify: keep them in the playlist.
+            if song.isLocal {
+                library.add(songID: id, to: r.playlistID)
+                continue
+            }
             if newSongs.contains(where: { Self.sameTrack($0, song) }) {
                 if !elsewhere.contains(id) { library.delete(song) }
                 continue

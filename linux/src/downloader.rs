@@ -5,6 +5,7 @@ use crate::spotify::SpotifyTrack;
 use crate::youtube::{self, VideoResult, HTTP};
 use anyhow::{anyhow, Context, Result};
 use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -32,6 +33,8 @@ pub struct Job {
     pub artist: String,
     pub spotify: Option<SpotifyTrack>,
     pub playlist: Option<u64>,
+    /// Set for the user's own file being imported.
+    pub local: Option<PathBuf>,
     pub state: JobState,
 }
 
@@ -82,7 +85,7 @@ impl Downloads {
         jobs.retain(|j| j.video_id.as_deref() != Some(video.id.as_str()));
         jobs.insert(
             0,
-            Job { id: rand::random(), video_id: Some(video.id.clone()), title, artist, spotify: None, playlist, state: JobState::Queued },
+            Job { id: rand::random(), video_id: Some(video.id.clone()), title, artist, spotify: None, playlist, local: None, state: JobState::Queued },
         );
         drop(jobs);
         self.wake.notify_all();
@@ -98,11 +101,33 @@ impl Downloads {
                 artist: t.artist.clone(),
                 spotify: Some(t),
                 playlist: Some(playlist),
+                local: None,
                 state: JobState::Queued,
             });
         }
         drop(jobs);
         self.wake.notify_all();
+    }
+
+    /// Queues the user's own audio files (folders are searched for audio) for import.
+    pub fn import_files(&self, paths: Vec<PathBuf>, playlist: Option<u64>) {
+        let files = crate::local::expand(paths);
+        if files.is_empty() {
+            return;
+        }
+        let mut jobs = self.jobs.lock().unwrap();
+        for f in files {
+            let title = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let artist = f.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            jobs.insert(0, Job { id: rand::random(), video_id: None, title, artist, spotify: None, playlist, local: Some(f), state: JobState::Queued });
+        }
+        drop(jobs);
+        self.wake.notify_all();
+        self.ctx.request_repaint();
+    }
+
+    pub fn importing_count(&self) -> usize {
+        self.jobs.lock().unwrap().iter().filter(|j| j.local.is_some() && j.state.is_active()).count()
     }
 
     pub fn dismiss(&self, id: u64) {
@@ -151,6 +176,17 @@ impl Downloads {
     }
 
     fn run(&self, job: &Job) -> Result<()> {
+        if let Some(path) = &job.local {
+            self.set(job.id, JobState::Converting);
+            let song = crate::local::import(path)?;
+            let mut lib = self.library.lock().unwrap();
+            let id = song.id.clone();
+            lib.add_song(song);
+            if let Some(p) = job.playlist {
+                lib.add_to_playlist(&id, p);
+            }
+            return Ok(());
+        }
         let video_id = match (&job.video_id, &job.spotify) {
             (Some(id), _) => id.clone(),
             (None, Some(track)) => {
@@ -257,7 +293,7 @@ impl Downloads {
         }
 
         self.set(job.id, JobState::Converting);
-        let file = paths::safe_file_name(&job.artist, &job.title, video_id);
+        let file = paths::safe_file_name(&job.artist, &job.title, video_id, "mp3");
         let dest = paths::music().join(&file);
         let tagged = Command::new("ffmpeg")
             .args(["-y", "-loglevel", "error", "-i"])
@@ -278,7 +314,7 @@ impl Downloads {
     }
 }
 
-fn probe_duration(path: &std::path::Path) -> Option<f64> {
+pub fn probe_duration(path: &std::path::Path) -> Option<f64> {
     let out = Command::new("ffprobe")
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
         .arg(path)
@@ -296,23 +332,31 @@ fn fetch_artwork(video_id: &str) -> Result<()> {
         }
         let bytes = resp.bytes()?;
         let Ok(img) = image::load_from_memory(&bytes) else { continue };
-        let (w, h) = (img.width(), img.height());
-        if w <= 130 {
+        if img.width() <= 130 {
             continue;
         }
-        // 4:3 thumbnails are letterboxed 16:9 frames: drop the black bars first.
-        let (cy, ch) = if ((w as f32 / h as f32) - 4.0 / 3.0).abs() < 0.05 {
-            let inner = w * 9 / 16;
-            ((h - inner) / 2, inner)
-        } else {
-            (0, h)
-        };
-        let side = w.min(ch);
-        let x = (w - side) / 2;
-        let y = cy + (ch - side) / 2;
-        let square = img.crop_imm(x, y, side, side).resize(600, 600, image::imageops::FilterType::Triangle);
-        square.to_rgb8().save(paths::art(video_id))?;
-        return Ok(());
+        return save_square_art(&img, video_id, true);
     }
     Err(anyhow!("no thumbnail"))
+}
+
+/// Center-crops to a square, scales to at most 600 px and stores it as the song's cover.
+pub fn save_square_art(img: &image::DynamicImage, id: &str, letterboxed: bool) -> Result<()> {
+    let (w, h) = (img.width(), img.height());
+    // 4:3 thumbnails are letterboxed 16:9 frames: drop the black bars first.
+    let (cy, ch) = if letterboxed && ((w as f32 / h as f32) - 4.0 / 3.0).abs() < 0.05 {
+        let inner = w * 9 / 16;
+        ((h - inner) / 2, inner)
+    } else {
+        (0, h)
+    };
+    let side = w.min(ch);
+    let x = (w - side) / 2;
+    let y = cy + (ch - side) / 2;
+    let mut square = img.crop_imm(x, y, side, side);
+    if side > 600 {
+        square = square.resize(600, 600, image::imageops::FilterType::Triangle);
+    }
+    square.to_rgb8().save(paths::art(id))?;
+    Ok(())
 }

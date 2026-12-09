@@ -152,6 +152,7 @@ struct PlaylistDetailView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var addingSongs = false
+    @State private var importingFiles = false
     @State private var confirmDelete = false
     @State private var confirmRematch = false
     @State private var rematching = false
@@ -186,6 +187,11 @@ struct PlaylistDetailView: View {
                                 .foregroundColor(Theme.accent)
                         }
                         .listRowBackground(Theme.bg)
+                        Button { importingFiles = true } label: {
+                            Label("Import audio files", systemImage: "folder")
+                                .foregroundColor(Theme.accent)
+                        }
+                        .listRowBackground(Theme.bg)
                     }
                     ForEach(songs) { song in
                         Button { player.play(songs, startAt: song, shuffled: player.isShuffled) } label: {
@@ -209,6 +215,7 @@ struct PlaylistDetailView: View {
                     EditButton()
                     Menu {
                         Button { addingSongs = true } label: { Label("Add Songs", systemImage: "plus") }
+                        Button { importingFiles = true } label: { Label("Import Files", systemImage: "folder") }
                         Button { newName = playlist.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
                         if playlist.sourceURL != nil {
                             Button { confirmRematch = true } label: { Label("Re-match from Spotify", systemImage: "arrow.triangle.2.circlepath") }
@@ -253,6 +260,7 @@ struct PlaylistDetailView: View {
                 }
             }
             .sheet(isPresented: $addingSongs) { AddSongsSheet(playlistID: playlistID) }
+            .audioFileImporter(isPresented: $importingFiles, into: playlistID)
             .sheet(item: $addToPlaylist) { AddToPlaylistSheet(song: $0) }
         } else {
             EmptyStateView(icon: "music.note.list", title: "Playlist deleted", message: "")

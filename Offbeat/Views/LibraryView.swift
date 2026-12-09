@@ -6,6 +6,7 @@ struct LibraryView: View {
     @State private var filter = ""
     @State private var addToPlaylist: Song?
     @State private var sort: Sort = .recent
+    @State private var importingFiles = false
 
     enum Sort: String, CaseIterable { case recent = "Recently Added", title = "Title", artist = "Artist" }
 
@@ -27,7 +28,7 @@ struct LibraryView: View {
                 if library.songs.isEmpty {
                     EmptyStateView(icon: "music.note",
                                    title: "No songs yet",
-                                   message: "Search YouTube or paste a YouTube or Spotify link in the Download tab. Songs are saved on your phone and play offline.")
+                                   message: "Search YouTube or paste a YouTube or Spotify link in the Download tab, or tap + to add your own audio files. Songs are saved on your phone and play offline.")
                 } else {
                     List {
                         Section {
@@ -74,6 +75,10 @@ struct LibraryView: View {
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Library")
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button { importingFiles = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Add audio files")
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Picker("Sort", selection: $sort) {
@@ -86,6 +91,7 @@ struct LibraryView: View {
                 }
             }
             .sheet(item: $addToPlaylist) { AddToPlaylistSheet(song: $0) }
+            .audioFileImporter(isPresented: $importingFiles)
         }
     }
 }

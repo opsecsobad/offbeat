@@ -26,12 +26,21 @@ enum Artwork {
         return false
     }
 
-    private static func squareCrop(_ img: UIImage) -> UIImage? {
+    /// Stores a cover that came with an imported file. Returns true on success.
+    static func save(_ img: UIImage, for id: String) -> Bool {
+        guard let square = squareCrop(img, letterboxed: false),
+              let jpg = square.jpegData(compressionQuality: 0.85),
+              (try? jpg.write(to: Paths.art(for: id), options: .atomic)) != nil else { return false }
+        cache.removeObject(forKey: id as NSString)
+        return true
+    }
+
+    private static func squareCrop(_ img: UIImage, letterboxed: Bool = true) -> UIImage? {
         guard let cg = img.cgImage else { return nil }
         let w = CGFloat(cg.width), h = CGFloat(cg.height)
         // 4:3 thumbnails are letterboxed 16:9 frames: drop the black bars first.
         var content = CGRect(x: 0, y: 0, width: w, height: h)
-        if abs(w / h - 4.0 / 3.0) < 0.05 {
+        if letterboxed, abs(w / h - 4.0 / 3.0) < 0.05 {
             let innerH = w * 9 / 16
             content = CGRect(x: 0, y: (h - innerH) / 2, width: w, height: innerH)
         }

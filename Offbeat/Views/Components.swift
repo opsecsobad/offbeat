@@ -241,3 +241,44 @@ struct AddToPlaylistSheet: View {
         .presentationDetents([.medium, .large])
     }
 }
+
+/// Presents the Files picker for audio and imports what the user picks.
+struct AudioFileImporter: ViewModifier {
+    @Binding var isPresented: Bool
+    var playlistID: UUID?
+    @State private var working = false
+    @State private var failed: [String] = []
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $isPresented, allowedContentTypes: LocalImport.types, allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result, !urls.isEmpty else { return }
+                working = true
+                Task { @MainActor in
+                    failed = await LocalImport.importFiles(urls, into: playlistID)
+                    working = false
+                }
+            }
+            .overlay {
+                if working {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Importing…").font(.footnote).foregroundColor(Theme.secondary)
+                    }
+                    .padding(24)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            }
+            .alert("Couldn't import", isPresented: Binding(get: { !failed.isEmpty }, set: { if !$0 { failed = [] } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("These files can't be played on iPhone or couldn't be read:\n" + failed.joined(separator: "\n"))
+            }
+    }
+}
+
+extension View {
+    func audioFileImporter(isPresented: Binding<Bool>, into playlistID: UUID? = nil) -> some View {
+        modifier(AudioFileImporter(isPresented: isPresented, playlistID: playlistID))
+    }
+}

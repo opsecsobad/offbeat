@@ -1,4 +1,5 @@
 mod downloader;
+mod local;
 mod matcher;
 mod model;
 mod player;
@@ -84,6 +85,7 @@ enum Dialog {
     ConfirmDelete { id: u64, name: String },
     SpotifyLink { link: String },
     Spotify(SpotifyDialog),
+    Notice(String),
 }
 
 struct App {
@@ -100,6 +102,8 @@ struct App {
     total_bytes: (usize, u64),
     /// Set when searching for a Spotify track that couldn't be matched.
     target_playlist: Option<u64>,
+    /// Message from a background task (e.g. the file picker) to show in a dialog.
+    notice: Arc<Mutex<Option<String>>>,
 }
 
 impl App {
@@ -122,6 +126,7 @@ impl App {
             scrub: None,
             total_bytes: (usize::MAX, 0),
             target_playlist: None,
+            notice: Default::default(),
         }
     }
 
@@ -181,6 +186,16 @@ impl App {
 
     fn play(&self, songs: Vec<Song>, start: Option<&Song>, shuffle: bool) {
         self.player.send(Cmd::Play { songs, start: start.map(|s| s.id.clone()), shuffle });
+    }
+
+    /// Opens the file picker without blocking the UI and imports what the user picks.
+    fn pick_files(&self, playlist: Option<u64>) {
+        let downloads = self.downloads.clone();
+        let notice = self.notice.clone();
+        std::thread::spawn(move || match local::pick_files() {
+            Ok(files) => downloads.import_files(files, playlist),
+            Err(e) => *notice.lock().unwrap() = Some(e),
+        });
     }
 
     fn delete_song(&self, id: &str) {
@@ -396,7 +411,7 @@ impl App {
         });
         let playlists: Vec<(u64, String, usize)> =
             self.library.lock().unwrap().playlists.iter().map(|p| (p.id, p.name.clone(), p.song_ids.len())).collect();
-        egui::ScrollArea::vertical().max_height(ui.available_height() - 60.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(ui.available_height() - 102.0).show(ui, |ui| {
             for (id, name, count) in playlists {
                 let pending = self.downloads.pending_in(id);
                 let badge = if pending > 0 { format!("⬇{pending}") } else { count.to_string() };
@@ -410,6 +425,15 @@ impl App {
                 .clicked()
             {
                 self.dialog = Some(Dialog::SpotifyLink { link: String::new() });
+            }
+            ui.add_space(4.0);
+            if ui
+                .add_sized(Vec2::new(ui.available_width(), 38.0), egui::Button::new("Add audio files").fill(SURFACE).corner_radius(10))
+                .on_hover_text("Add your own MP3, M4A, FLAC, WAV… files. You can also drag files or folders onto the window.")
+                .clicked()
+            {
+                let target = if let Page::Playlist(id) = self.page { Some(id) } else { None };
+                self.pick_files(target);
             }
         });
     }
@@ -450,10 +474,15 @@ impl App {
         ui.add_space(6.0);
 
         if self.library.lock().unwrap().songs.is_empty() {
-            empty_state(ui, "No songs yet", "Search YouTube or paste a YouTube or Spotify link in Download.\nSongs are saved as MP3s in ~/Music/Offbeat and play offline.");
-            if ui.vertical_centered(|ui| primary_button(ui, "Go to Download")).inner.clicked() {
-                self.page = Page::Download;
-            }
+            empty_state(ui, "No songs yet", "Search YouTube or paste a YouTube or Spotify link in Download,\nor add your own audio files (or drag them onto this window).\nSongs are saved in ~/Music/Offbeat and play offline.");
+            ui.vertical_centered(|ui| {
+                if primary_button(ui, "Go to Download").clicked() {
+                    self.page = Page::Download;
+                }
+                if secondary_button(ui, "Add audio files").clicked() {
+                    self.pick_files(None);
+                }
+            });
             return;
         }
 
@@ -470,6 +499,10 @@ impl App {
                         .color(MUTED)
                         .size(13.0),
                 );
+                let importing = self.downloads.importing_count();
+                if importing > 0 {
+                    ui.label(RichText::new(format!("Importing {importing} files… ·")).color(ACCENT).size(13.0));
+                }
             });
         });
         ui.add_space(8.0);
@@ -697,6 +730,10 @@ impl App {
                         self.play(songs.clone(), None, true);
                     }
                     ui.menu_button(RichText::new("•••").size(16.0), |ui| {
+                        if ui.button("Add audio files…").clicked() {
+                            self.pick_files(Some(id));
+                            ui.close();
+                        }
                         if ui.button("Rename…").clicked() {
                             self.dialog = Some(Dialog::Rename { id, name: playlist.name.clone() });
                             ui.close();
@@ -715,7 +752,7 @@ impl App {
             empty_state(
                 ui,
                 if pending > 0 { "Downloading…" } else { "Empty playlist" },
-                if pending > 0 { "Songs appear here as they finish downloading." } else { "Right-click any song in your library → Add to playlist." },
+                if pending > 0 { "Songs appear here as they finish downloading." } else { "Right-click any song in your library → Add to playlist,\nor drag audio files onto this window." },
             );
             return;
         }
@@ -903,6 +940,15 @@ impl App {
                         return;
                     }
                 }
+                Dialog::Notice(msg) => {
+                    ui.label(RichText::new("Add audio files").font(bold(22.0)));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(msg.as_str()).color(MUTED));
+                    ui.add_space(10.0);
+                    if primary_button(ui, "OK").clicked() {
+                        keep = false;
+                    }
+                }
                 Dialog::Spotify(sd) => {
                     ui.label(RichText::new("Import from Spotify").font(bold(22.0)));
                     ui.add_space(4.0);
@@ -990,6 +1036,15 @@ impl eframe::App for App {
         if !ctx.egui_wants_keyboard_input() && self.dialog.is_none() && ctx.input(|i| i.key_pressed(Key::Space)) {
             self.player.send(Cmd::Toggle);
         }
+        // Files or folders dropped on the window: import them (into the open playlist, if any).
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if !dropped.is_empty() {
+            let target = if let Page::Playlist(id) = self.page { Some(id) } else { None };
+            self.downloads.import_files(dropped, target);
+        }
+        if let Some(msg) = self.notice.lock().unwrap().take() {
+            self.dialog = Some(Dialog::Notice(msg));
+        }
         // Keep the progress UI moving while downloads run.
         if self.downloads.active_count() > 0 || self.search.lock().unwrap().loading {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
@@ -1013,6 +1068,19 @@ impl eframe::App for App {
                 Page::Download => self.download_page(ui),
                 Page::Playlist(id) => self.playlist_page(ui, id, &snap),
             });
+
+        // Drop hint while files are dragged over the window.
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            let screen = ctx.content_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-hint")));
+            painter.rect_filled(screen, 0, Color32::from_black_alpha(190));
+            painter.rect_stroke(screen.shrink(16.0), 18, Stroke::new(2.0, ACCENT), egui::StrokeKind::Inside);
+            let text = match self.page {
+                Page::Playlist(_) => "Drop to add to this playlist",
+                _ => "Drop to add to your library",
+            };
+            painter.text(screen.center(), egui::Align2::CENTER_CENTER, text, bold(26.0), ACCENT);
+        }
 
         self.dialogs(&ctx);
     }

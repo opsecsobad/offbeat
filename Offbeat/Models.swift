@@ -1,7 +1,7 @@
 import Foundation
 
 struct Song: Identifiable, Codable, Hashable {
-    /// YouTube video ID.
+    /// YouTube video ID, or `local-…` for a file the user imported.
     let id: String
     var title: String
     var artist: String
@@ -9,6 +9,9 @@ struct Song: Identifiable, Codable, Hashable {
     var fileName: String
     var hasArtwork: Bool
     var addedAt: Date
+
+    static let localPrefix = "local-"
+    var isLocal: Bool { id.hasPrefix(Self.localPrefix) }
 }
 
 struct Playlist: Identifiable, Codable, Hashable {
@@ -39,11 +42,11 @@ enum Paths {
     static func audio(for song: Song) -> URL { music.appendingPathComponent(song.fileName) }
     static func art(for id: String) -> URL { artwork.appendingPathComponent("\(id).jpg") }
 
-    static func safeFileName(artist: String, title: String, id: String) -> String {
+    static func safeFileName(artist: String, title: String, id: String, ext: String = "m4a") -> String {
         let raw = "\(artist) - \(title) [\(id)]"
         let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>\n\r\t")
         let cleaned = raw.components(separatedBy: bad).joined(separator: " ")
-        return String(cleaned.prefix(180)) + ".m4a"
+        return String(cleaned.prefix(180)) + "." + ext
     }
 }
 
