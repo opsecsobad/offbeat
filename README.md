@@ -21,9 +21,23 @@ An offline music player for iPhone that you sideload with [SideStore](https://si
 
 - **Audio format:** songs are saved as **M4A (AAC)**, not MP3. That is the audio track YouTube serves, saved without re-encoding, so there's no quality loss. iOS has no built-in MP3 encoder, and converting to MP3 would only make the file bigger and lower its quality. M4A plays everywhere MP3 does.
 - **Spotify import** works with *public* playlists and albums through Spotify's embed page, so no Spotify account or API key is needed. Very long playlists may be cut off at the first 100 tracks.
-- Offbeat matches each Spotify track to a YouTube upload by title, artist and length. Now and then it may pick a different version. If that happens, delete the song and download the right one from search.
+- **How Spotify tracks are matched:** Offbeat looks each track up in YouTube Music's song catalogue first (official audio, with proper title, artist and length). It only falls back to regular YouTube when the upload's title has the song's own words, is by the right artist and is about the right length. If nothing is a confident match, it downloads nothing and shows a **Search** button so you can pick the song yourself. That beats saving the wrong song under the right name.
+- **Playlists imported with v1.0.0** may have some wrong songs. Open the playlist, tap **⋯ → Re-match from Spotify**, and Offbeat looks every track up again, downloads the right versions, removes the wrong ones and restores Spotify's order.
+- **Song length:** v1.0.0 saved YouTube's fragmented audio files as they were, and iOS showed some of them at double length with silence after the song. Downloads are now rewritten into normal M4A files, and songs you already have are repaired automatically the first time v1.1.0 opens.
 - Stream extraction uses [YouTubeKit](https://github.com/alexeichhorn/YouTubeKit). If on-device extraction fails, it falls back to YouTubeKit's remote extractor. If YouTube breaks extraction, pushing a new tag rebuilds the app with the latest YouTubeKit.
 - Downloading copyrighted music may break YouTube's terms. Use it for music you have the right to keep.
+
+## Linux
+
+A desktop version lives in [`linux/`](linux): Rust + egui, saves real **MP3s** to `~/Music/Offbeat`, has the same YouTube search, Spotify import, matcher, playlists, shuffle/repeat, and media keys / MPRIS controls.
+
+Needs `yt-dlp` and `ffmpeg`. Then run:
+
+```sh
+linux/install.sh
+```
+
+It builds the app, installs it to `~/.local/bin/offbeat` and adds **Offbeat** to the app launcher.
 
 ## Building
 
@@ -35,4 +49,4 @@ xcodegen generate
 open Offbeat.xcodeproj
 ```
 
-To ship a release, push a tag: `git tag v1.0.1 && git push --tags`. The workflow attaches the unsigned `Offbeat.ipa` to the release, and SideStore signs it when you install it.
+To ship a release, push a tag: `git tag v1.1.1 && git push --tags`. The workflow attaches the unsigned `Offbeat.ipa` to the release, and SideStore signs it when you install it.

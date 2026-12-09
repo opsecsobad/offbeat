@@ -17,9 +17,10 @@ enum SongMatcher {
 
     static func match(title: String, artist: String, durationMs: Int) async throws -> Match? {
         let artists = artist.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let (core, feats) = splitFeat(cleanSpotifyTitle(title))
+        let (core, feats) = splitFeat(cleanVersion(title))
         let allArtists = artists + feats.filter { f in !artists.contains { fold($0) == fold(f) } }
         let main = artists.first ?? artist
+        let extras = allArtists.filter { fold($0) != fold(main) }
         var want = tokens(core)
         if want.isEmpty { want = tokens(title) }
         let target = durationMs > 0 ? Double(durationMs) / 1000 : nil
@@ -28,7 +29,7 @@ enum SongMatcher {
         var best: (score: Double, match: Match)?
         let music = (try? await YouTubeMusic.searchSongs("\(main) \(core)")) ?? []
         for r in music.prefix(10) {
-            let (rCore, rFeats) = splitFeat(r.title)
+            let (rCore, rFeats) = splitFeat(cleanVersion(r.title))
             let rt = tokens(rCore)
             let rec = coverage(want, in: rt)
             let prec = coverage(rt, in: want)
@@ -38,6 +39,7 @@ enum SongMatcher {
                 || r.artists.contains { artistPresent($0, in: tokens(main)) }
             let diff = durationDiff(r.duration, target)
             let score = sim * 100 - durationPenalty(diff) - badPenalty(r.title, wanted: title) + (mainOK ? 10 : -40)
+                + featScore(extras, candidate: r.artists + rFeats)
             let ok = sim >= 0.8 && mainOK && (diff ?? 0) <= 25
             if ok, score > (best?.score ?? -.infinity) {
                 let video = VideoResult(id: r.videoID, title: r.title, channel: r.artists.joined(separator: ", "),
@@ -52,7 +54,7 @@ enum SongMatcher {
         for query in ["\(main) \(core)", "\(artist) \(core) audio"] {
             let results = (try? await YouTubeSearch.search(query)) ?? []
             for r in results.prefix(15) {
-                let vt = tokens(stripNoiseBrackets(r.title))
+                let vt = tokens(stripNoiseBrackets(cleanVersion(r.title)))
                 let channel = tokens(r.channel)
                 let rec = coverage(want, in: vt)
                 let extra = vt.filter { t in
@@ -63,6 +65,7 @@ enum SongMatcher {
                 var score = rec * 100 - Double(min(extra.count, 6)) * 7 - durationPenalty(diff) - badPenalty(r.title, wanted: title)
                 score += mainOK ? 10 : -40
                 if r.channel.lowercased().hasSuffix(" - topic") { score += 6 }
+                score += featScore(extras, candidate: [r.title, r.channel], penalizeMissing: false)
                 let ok = rec >= 0.85 && mainOK && extra.count <= 3 && (diff ?? 0) <= 30
                 if ok, score > (best?.score ?? -.infinity) {
                     best = (score, Match(video: r, source: "YouTube"))
@@ -103,6 +106,14 @@ enum SongMatcher {
         let c = " " + tokens(candidate).joined(separator: " ") + " "
         let w = " " + tokens(wanted).joined(separator: " ") + " "
         return Double(badWords.filter { c.contains(" \($0) ") && !w.contains(" \($0) ") }.count) * 30
+    }
+
+    /// Prefers the version with the same featured artists as the source track.
+    static func featScore(_ extras: [String], candidate: [String], penalizeMissing: Bool = true) -> Double {
+        let have = candidate.flatMap { tokens($0) }
+        return extras.reduce(0) { sum, e in
+            artistPresent(e, in: have) ? sum + 6 : (penalizeMissing ? sum - 4 : sum)
+        }
     }
 
     static func artistPresent(_ artist: String, in text: [String]) -> Bool {
@@ -164,15 +175,20 @@ enum SongMatcher {
         pattern: #"[\(\[]\s*(feat\.?|ft\.?|featuring|with|prod\.?|prod by)\s+([^\)\]]*)[\)\]]"#, options: [.caseInsensitive])
     private static let featTailRegex = try! NSRegularExpression(
         pattern: #"\s+(feat\.?|ft\.?|featuring)\s+(.*)$"#, options: [.caseInsensitive])
-    private static let spotifySuffixRegex = try! NSRegularExpression(
+    private static let versionDashRegex = try! NSRegularExpression(
         pattern: #"\s+-\s+(.*\b(remaster(ed)?|radio edit|single version|album version|mono|stereo|bonus track)\b.*|from\s+.*)$"#,
+        options: [.caseInsensitive])
+    private static let versionBracketRegex = try! NSRegularExpression(
+        pattern: #"[\(\[][^\)\]]*\b(remaster(ed)?|radio edit|radio version|single version|album version|original mix|mono|stereo|bonus track)\b[^\)\]]*[\)\]]|[\(\[]\s*from\s[^\)\]]*[\)\]]"#,
         options: [.caseInsensitive])
     private static let bracketRegex = try! NSRegularExpression(pattern: #"[\(\[\{][^\)\]\}]*[\)\]\}]"#)
 
-    /// "Song - Remastered 2011" → "Song"
-    static func cleanSpotifyTitle(_ s: String) -> String {
-        let r = NSRange(s.startIndex..., in: s)
-        return spotifySuffixRegex.stringByReplacingMatches(in: s, range: r, withTemplate: "")
+    /// Drops version labels that don't change the song: "Song - Remastered 2011",
+    /// "Song (Radio Edit)", "Song (from the series …)" → "Song".
+    static func cleanVersion(_ s: String) -> String {
+        let a = versionBracketRegex.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: " ")
+        let b = versionDashRegex.stringByReplacingMatches(in: a, range: NSRange(a.startIndex..., in: a), withTemplate: "")
+        return b.trimmingCharacters(in: .whitespaces)
     }
 
     /// "Song (feat. A & B)" → ("Song", ["A", "B"])
