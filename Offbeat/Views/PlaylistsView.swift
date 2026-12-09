@@ -153,6 +153,9 @@ struct PlaylistDetailView: View {
     @State private var newName = ""
     @State private var addingSongs = false
     @State private var confirmDelete = false
+    @State private var confirmRematch = false
+    @State private var rematching = false
+    @State private var rematchError: String?
     @State private var addToPlaylist: Song?
 
     var body: some View {
@@ -207,6 +210,10 @@ struct PlaylistDetailView: View {
                     Menu {
                         Button { addingSongs = true } label: { Label("Add Songs", systemImage: "plus") }
                         Button { newName = playlist.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                        if playlist.sourceURL != nil {
+                            Button { confirmRematch = true } label: { Label("Re-match from Spotify", systemImage: "arrow.triangle.2.circlepath") }
+                                .disabled(rematching || downloads.isResyncing(playlistID))
+                        }
                         Button(role: .destructive) { confirmDelete = true } label: { Label("Delete Playlist", systemImage: "trash") }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -225,10 +232,45 @@ struct PlaylistDetailView: View {
                     dismiss()
                 }
             }
+            .confirmationDialog("Re-match “\(playlist.name)” from Spotify?", isPresented: $confirmRematch, titleVisibility: .visible) {
+                Button("Re-match") { rematch(playlist) }
+            } message: {
+                Text("Every track is looked up again with the improved matcher. Right versions are downloaded, wrong downloads are removed, and the playlist follows Spotify's order again.")
+            }
+            .alert("Couldn't re-match", isPresented: Binding(get: { rematchError != nil }, set: { if !$0 { rematchError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(rematchError ?? "")
+            }
+            .overlay {
+                if rematching {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Reading Spotify…").font(.footnote).foregroundColor(Theme.secondary)
+                    }
+                    .padding(24)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            }
             .sheet(isPresented: $addingSongs) { AddSongsSheet(playlistID: playlistID) }
             .sheet(item: $addToPlaylist) { AddToPlaylistSheet(song: $0) }
         } else {
             EmptyStateView(icon: "music.note.list", title: "Playlist deleted", message: "")
+        }
+    }
+
+    private func rematch(_ playlist: Playlist) {
+        guard let link = playlist.sourceURL else { return }
+        rematching = true
+        Task {
+            defer { rematching = false }
+            do {
+                let result = try await Spotify.fetch(link)
+                guard !result.tracks.isEmpty else { throw OffbeatError.parse("the Spotify tracklist") }
+                downloads.resync(playlistID: playlistID, tracks: result.tracks)
+            } catch {
+                rematchError = error.localizedDescription
+            }
         }
     }
 

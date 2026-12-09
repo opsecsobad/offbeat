@@ -85,6 +85,7 @@ struct RootView: View {
             NowPlayingView()
                 .presentationDragIndicator(.visible)
         }
+        .task { await LibraryStore.shared.repairDownloads() }
     }
 }
 

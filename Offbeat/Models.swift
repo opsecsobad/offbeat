@@ -49,6 +49,7 @@ enum Paths {
 
 enum OffbeatError: LocalizedError {
     case noAudioStream
+    case noConfidentMatch
     case notFound(String)
     case badLink
     case network(Int)
@@ -57,6 +58,7 @@ enum OffbeatError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noAudioStream: return "No compatible audio stream for this video."
+        case .noConfidentMatch: return "Couldn't find this exact song on YouTube, so nothing was downloaded. Tap Search to pick it yourself."
         case .notFound(let q): return "Couldn't find “\(q)” on YouTube."
         case .badLink: return "That link isn't a supported Spotify playlist, album or track."
         case .network(let code): return "Network error (HTTP \(code))."

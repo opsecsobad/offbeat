@@ -13,6 +13,8 @@ struct DownloadView: View {
     @State private var isSearching = false
     @State private var errorText: String?
     @State private var spotify: SpotifyRequest?
+    /// Set when searching on behalf of a Spotify track that couldn't be matched.
+    @State private var targetPlaylist: UUID?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -34,9 +36,14 @@ struct DownloadView: View {
                 if !downloads.jobs.isEmpty {
                     Section {
                         ForEach(downloads.jobs.prefix(60)) { job in
-                            JobRow(job: job)
-                                .listRowBackground(Theme.bg)
-                                .listRowSeparatorTint(Theme.hairline)
+                            JobRow(job: job) { failed in
+                                downloads.dismiss(failed)
+                                targetPlaylist = failed.playlistID
+                                query = failed.searchQuery
+                                search(keepTarget: true)
+                            }
+                            .listRowBackground(Theme.bg)
+                            .listRowSeparatorTint(Theme.hairline)
                         }
                     } header: {
                         HStack {
@@ -54,6 +61,20 @@ struct DownloadView: View {
                 }
 
                 Section {
+                    if let pid = targetPlaylist, let p = library.playlist(pid) {
+                        HStack {
+                            Label("Downloads go to “\(p.name)”", systemImage: "music.note.list")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Theme.accent)
+                            Spacer()
+                            Button { targetPlaylist = nil } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundColor(Theme.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Stop adding to playlist")
+                        }
+                        .listRowBackground(Theme.bg)
+                    }
                     if isSearching {
                         HStack { Spacer(); ProgressView(); Spacer() }
                             .listRowBackground(Theme.bg)
@@ -62,7 +83,7 @@ struct DownloadView: View {
                             .listRowBackground(Theme.bg)
                     }
                     ForEach(results) { r in
-                        ResultRow(result: r)
+                        ResultRow(result: r, playlistID: targetPlaylist)
                             .listRowBackground(Theme.bg)
                             .listRowSeparatorTint(Theme.hairline)
                     }
@@ -118,11 +139,14 @@ struct DownloadView: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(focused ? Theme.accent : .clear, lineWidth: 1))
     }
 
-    private func submit() {
+    private func submit() { search(keepTarget: false) }
+
+    private func search(keepTarget: Bool) {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         focused = false
         errorText = nil
+        if !keepTarget { targetPlaylist = nil }
 
         if Spotify.isLink(text) {
             spotify = SpotifyRequest(link: text)
@@ -135,7 +159,7 @@ struct DownloadView: View {
             if let id = YouTubeSearch.videoID(from: text) {
                 let info = await YouTubeSearch.info(for: id)
                 results = [info]
-                downloads.download(info)
+                downloads.download(info, into: targetPlaylist)
                 return
             }
             do {
@@ -150,6 +174,7 @@ struct DownloadView: View {
 
 struct ResultRow: View {
     let result: VideoResult
+    var playlistID: UUID? = nil
     @EnvironmentObject var downloads: DownloadManager
     @EnvironmentObject var library: LibraryStore
 
@@ -184,17 +209,27 @@ struct ResultRow: View {
     @ViewBuilder private var status: some View {
         switch downloads.status(for: result.id) {
         case .done:
-            Image(systemName: "checkmark")
-                .font(.body.weight(.bold))
-                .foregroundColor(Theme.accent)
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("Downloaded")
+            if let pid = playlistID, library.playlist(pid)?.songIDs.contains(result.id) == false {
+                Button { library.add(songID: result.id, to: pid) } label: {
+                    Image(systemName: "text.badge.plus")
+                        .foregroundColor(Theme.accent)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add to playlist")
+            } else {
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.bold))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("Downloaded")
+            }
         case .downloading(let p):
             ProgressRing(progress: p).frame(width: 44, height: 44)
         case .queued, .resolving:
             ProgressView().frame(width: 44, height: 44)
         case .failed:
-            Button { downloads.download(result) } label: {
+            Button { downloads.download(result, into: playlistID) } label: {
                 Image(systemName: "arrow.clockwise")
                     .foregroundColor(Theme.danger)
                     .frame(width: 44, height: 44)
@@ -202,7 +237,7 @@ struct ResultRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Retry download")
         case nil:
-            Button { downloads.download(result) } label: {
+            Button { downloads.download(result, into: playlistID) } label: {
                 Image(systemName: "arrow.down")
                     .font(.body.weight(.bold))
                     .foregroundColor(.white)
@@ -234,6 +269,7 @@ struct ProgressRing: View {
 
 struct JobRow: View {
     let job: DownloadJob
+    var onSearch: (DownloadJob) -> Void = { _ in }
     @EnvironmentObject var downloads: DownloadManager
 
     var body: some View {
@@ -254,9 +290,17 @@ struct JobRow: View {
             case .downloading(let p): Text("\(Int(p * 100))%").font(.caption.weight(.semibold)).foregroundColor(Theme.accent)
             case .done: Image(systemName: "checkmark").foregroundColor(Theme.accent).accessibilityLabel("Saved")
             case .failed:
-                Button("Retry") { downloads.retry(job) }
-                    .font(.caption.weight(.bold))
-                    .buttonStyle(.bordered)
+                VStack(spacing: 6) {
+                    if job.spotify != nil {
+                        Button("Search") { onSearch(job) }
+                            .font(.caption.weight(.bold))
+                            .buttonStyle(.borderedProminent)
+                            .foregroundColor(Theme.bg)
+                    }
+                    Button("Retry") { downloads.retry(job) }
+                        .font(.caption.weight(.bold))
+                        .buttonStyle(.bordered)
+                }
             }
         }
         .padding(.vertical, 2)

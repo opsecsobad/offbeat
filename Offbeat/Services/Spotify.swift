@@ -77,38 +77,4 @@ enum Spotify {
         }
         return nil
     }
-
-    /// Picks the YouTube upload that best matches a Spotify track.
-    static func bestMatch(for track: SpotifyTrack) async throws -> VideoResult {
-        let mainArtist = track.artist.components(separatedBy: ",").first ?? track.artist
-        var results = try await YouTubeSearch.search("\(mainArtist) \(track.title) audio")
-        if results.isEmpty { results = try await YouTubeSearch.search("\(track.artist) \(track.title)") }
-        let target = Double(track.durationMs) / 1000
-        let wantTitle = track.title.lowercased()
-        let artistLower = mainArtist.lowercased()
-        let badWords = ["live", "remix", "cover", "slowed", "sped up", "reverb", "8d", "karaoke", "instrumental", "nightcore", "1 hour", "loop", "reaction", "tutorial"]
-
-        func score(_ r: VideoResult) -> Double {
-            let t = r.title.lowercased()
-            let ch = r.channel.lowercased()
-            var s = 0.0
-            if let d = r.duration, target > 0 {
-                let diff = abs(d - target)
-                s += diff > 30 ? 100 + diff : diff
-            } else {
-                s += 50
-            }
-            for w in badWords where t.contains(w) && !wantTitle.contains(w) { s += 40 }
-            if ch.hasSuffix(" - topic") { s -= 20 }
-            if ch.contains(artistLower) || artistLower.contains(ch.replacingOccurrences(of: "vevo", with: "")) { s -= 10 }
-            if t.contains("official audio") { s -= 8 }
-            if !t.contains(wantTitle.prefix(12)) { s += 15 }
-            return s
-        }
-
-        guard let best = results.prefix(12).min(by: { score($0) < score($1) }) else {
-            throw OffbeatError.notFound("\(track.artist) – \(track.title)")
-        }
-        return best
-    }
 }

@@ -178,6 +178,17 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
+    /// Picks up a renamed song or a corrected length.
+    func songChanged(_ song: Song) {
+        for i in queue.indices where queue[i].id == song.id { queue[i] = song }
+        for i in original.indices where original[i].id == song.id { original[i] = song }
+        if current?.id == song.id {
+            current = song
+            duration = song.duration
+            updateNowPlaying(full: true)
+        }
+    }
+
     func removeFromQueue(_ id: String) {
         original.removeAll { $0.id == id }
         if current?.id == id {

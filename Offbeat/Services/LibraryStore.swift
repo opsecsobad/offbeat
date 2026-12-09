@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 @MainActor
@@ -52,6 +53,44 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    func relabel(_ id: String, title: String, artist: String) {
+        guard let i = songs.firstIndex(where: { $0.id == id }) else { return }
+        songs[i].title = title
+        songs[i].artist = artist
+        save()
+        AudioPlayer.shared.songChanged(songs[i])
+    }
+
+    func setDuration(_ id: String, _ seconds: Double) {
+        guard let i = songs.firstIndex(where: { $0.id == id }) else { return }
+        songs[i].duration = seconds
+        save()
+        AudioPlayer.shared.songChanged(songs[i])
+    }
+
+    /// Songs saved by older versions are fragmented MP4s that iOS reports at about
+    /// twice their length. Rewrite them once, in the background, and fix the stored length.
+    func repairDownloads() async {
+        for song in songs {
+            let url = Paths.audio(for: song)
+            let tags = M4ARemuxer.Tags(title: song.title, artist: song.artist)
+            let seconds: Double? = await Task.detached(priority: .utility) { () -> Double? in
+                guard M4ARemuxer.isFragmented(url) else { return nil }
+                let tmp = Paths.tmp.appendingPathComponent(UUID().uuidString + ".m4a")
+                do {
+                    guard try M4ARemuxer.remux(url, to: tmp, tags: tags) else { return nil }
+                    _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+                } catch {
+                    try? FileManager.default.removeItem(at: tmp)
+                    return nil
+                }
+                let d = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+                return d.isFinite && d > 0 ? d : nil
+            }.value
+            if let seconds { setDuration(song.id, seconds) }
+        }
+    }
+
     func delete(_ song: Song) {
         try? FileManager.default.removeItem(at: Paths.audio(for: song))
         try? FileManager.default.removeItem(at: Paths.art(for: song.id))
@@ -96,6 +135,21 @@ final class LibraryStore: ObservableObject {
         guard let i = playlists.firstIndex(where: { $0.id == playlistID }),
               !playlists[i].songIDs.contains(songID) else { return }
         playlists[i].songIDs.append(songID)
+        save()
+    }
+
+    func setSongIDs(_ ids: [String], for playlistID: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        playlists[i].songIDs = ids
+        save()
+    }
+
+    /// Inserts by tracklist position: before the first song that comes later in the source playlist.
+    func insert(songID: String, into playlistID: UUID, order: Int, rank: (String) -> Int?) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlistID }),
+              !playlists[i].songIDs.contains(songID) else { return }
+        let pos = playlists[i].songIDs.firstIndex { (rank($0) ?? -1) > order } ?? playlists[i].songIDs.count
+        playlists[i].songIDs.insert(songID, at: pos)
         save()
     }
 
