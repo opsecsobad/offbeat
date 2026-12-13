@@ -7,6 +7,7 @@ An offline music player for iPhone that you sideload with [SideStore](https://si
 - **Background playback.** Music keeps playing when you lock the phone or switch apps.
 - **Lock screen and Control Center controls**: play/pause, next/previous, scrubbing, artwork. AirPods and CarPlay buttons work too.
 - **Playlists**: create, rename, reorder, add/remove songs.
+- **Volume boost up to 200%**: the slider on the Now Playing screen goes past 100% when a song is too quiet even at full phone volume. Loud parts are softly limited instead of crackling. (The boost doesn't apply over AirPlay.)
 - **Shuffle and repeat** (all / one), "Play Next" and an up-next queue.
 - Dark UI with album art taken from the video thumbnail.
 - Songs are stored in `Offbeat/Music` in the Files app, so you can see or back them up there.

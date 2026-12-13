@@ -19,6 +19,13 @@ final class AudioPlayer: ObservableObject {
     @Published private(set) var queue: [Song] = []
     @Published private(set) var index = 0
     @Published var showNowPlaying = false
+    /// 0...2 (0–200%). Up to 1 it's the player's own volume; above that the boost tap kicks in.
+    @Published var volume: Float = (UserDefaults.standard.object(forKey: "volume") as? NSNumber)?.floatValue ?? 1 {
+        didSet {
+            UserDefaults.standard.set(volume, forKey: "volume")
+            applyVolume()
+        }
+    }
 
     var isScrubbing = false
 
@@ -30,6 +37,7 @@ final class AudioPlayer: ObservableObject {
 
     private init() {
         player.automaticallyWaitsToMinimizeStalling = false
+        applyVolume()
         configureSession()
         configureRemoteCommands()
 
@@ -59,6 +67,12 @@ final class AudioPlayer: ObservableObject {
                 if reason == .oldDeviceUnavailable { self?.pause() }
             }
         })
+    }
+
+    private func applyVolume() {
+        let v = min(max(volume, 0), 2)
+        player.volume = min(v, 1)
+        VolumeBoost.gain = max(v, 1)
     }
 
     // MARK: Session & remote
@@ -207,7 +221,9 @@ final class AudioPlayer: ObservableObject {
         current = song
         duration = song.duration
         currentTime = 0
-        player.replaceCurrentItem(with: AVPlayerItem(url: Paths.audio(for: song)))
+        let item = AVPlayerItem(url: Paths.audio(for: song))
+        VolumeBoost.attach(to: item)
+        player.replaceCurrentItem(with: item)
         if autoplay {
             try? AVAudioSession.sharedInstance().setActive(true)
             player.play()

@@ -26,6 +26,7 @@ struct NowPlayingView: View {
                     titleRow(song)
                     scrubber
                     controls
+                    volumeSlider
                     HStack {
                         Label("Offline", systemImage: "checkmark")
                             .font(.footnote)
@@ -107,6 +108,34 @@ struct NowPlayingView: View {
             }
             .font(.caption.monospacedDigit())
             .foregroundColor(Theme.secondary)
+        }
+    }
+
+    /// 0–200%. Past 100% the app boosts the audio itself, on top of the phone's volume.
+    private var volumeSlider: some View {
+        HStack(spacing: 10) {
+            Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.fill")
+                .frame(width: 20)
+            Slider(value: Binding(
+                get: { player.volume },
+                // Snap to 100% so it's easy to get back to normal.
+                set: { player.volume = abs($0 - 1) < 0.04 ? 1 : $0 }
+            ), in: 0...2)
+            .tint(player.volume > 1 ? Theme.accent : .white)
+            Text("\(Int((player.volume * 100).rounded()))%")
+                .font(.caption.monospacedDigit())
+                .frame(width: 42, alignment: .trailing)
+        }
+        .foregroundColor(Theme.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("App volume")
+        .accessibilityValue("\(Int((player.volume * 100).rounded())) percent")
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: player.volume = min(2, player.volume + 0.1)
+            case .decrement: player.volume = max(0, player.volume - 0.1)
+            @unknown default: break
+            }
         }
     }
 
