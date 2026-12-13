@@ -57,11 +57,13 @@ enum VolumeBoost {
                 }
             }
         )
-        var tap: MTAudioProcessingTap?
+        var tap: Unmanaged<MTAudioProcessingTap>?
         let status = MTAudioProcessingTapCreate(
             kCFAllocatorDefault, &callbacks,
             MTAudioProcessingTapCreationFlags(kMTAudioProcessingTapCreationFlag_PostEffects), &tap)
-        return status == noErr ? tap : nil
+        guard status == noErr, let tap else { return nil }
+        // Create rule: we own the +1, so take it.
+        return tap.takeRetainedValue()
     }
 
     /// Clean below 0.8, then eases into ±1 instead of hard-clipping.
